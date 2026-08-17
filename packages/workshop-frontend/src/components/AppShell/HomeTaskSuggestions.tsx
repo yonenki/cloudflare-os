@@ -1,16 +1,11 @@
-import { useMemo } from 'react'
 import {
-  AppWindow,
   ChartLineUp,
   FileText,
-  Lightning,
-  Presentation,
+  Trash,
   type Icon,
 } from '@phosphor-icons/react'
+import type { PromptTemplate } from '@gadgets/workshop-shared/api'
 
-// A few example work tasks shown under the Home composer, so a new user immediately sees the kind
-// of thing they can ask for. Picking one drops a starter prompt into the composer (it does not
-// auto-send) so the user can tweak it before running.
 type TaskSuggestion = {
   id: string
   label: string
@@ -19,70 +14,46 @@ type TaskSuggestion = {
   icon: Icon
 }
 
-// Formats are advertised by example rather than by a row of "Start with Docs" buttons, so the
-// first move isn't "pick a file type". The formats themselves are in the composer's `+` menu.
-const SUGGESTIONS: TaskSuggestion[] = [
+// 役員2名で日常的に使う事務作業を優先する。選択時は自動送信せず、編集できる状態で入力欄へ入れる。
+const BUILT_IN_TEMPLATES: TaskSuggestion[] = [
   {
-    id: 'one-on-one',
-    label: 'Write a 1:1 pre-read',
-    description: 'A doc with a snapshot, things to inspect, and one ask',
+    id: 'missing-evidence',
+    label: '証憑漏れを確認する',
+    description: '今月の取引から領収書・請求書の不足を探す',
     icon: FileText,
     prompt:
-      'Create a document to prepare for my next 1:1 with a direct report: a current snapshot, a coaching frame, things to inspect, carryover items from last time, and one clear ask.',
+      '【証憑不足対応リスト】\n対象月：今月\n\n取引と証憑を確認して、証憑が不足している可能性があるものを優先順に一覧化してください。各項目に日付、取引先、金額、足りない証憑、確認理由、次の対応を含め、完成したMarkdown文書として回答してください。外部データは変更しないでください。',
   },
   {
-    id: 'team-meeting',
-    label: 'Build a team meeting deck',
-    description: 'Slides with progress, risks, and what needs a decision',
-    icon: Presentation,
-    prompt:
-      'Create a slide deck for my next team meeting: where things stand, what shipped, risks and blockers, and the decisions I need from the room. Ask me what the team is working on first.',
-  },
-  {
-    id: 'insights',
-    label: 'Find insights in my data',
-    description: 'Turn a spreadsheet or CSV into trends and recommendations',
+    id: 'monthly-accounting',
+    label: '月次経理を確認する',
+    description: '取引・証憑・支払いを月単位でまとめる',
     icon: ChartLineUp,
     prompt:
-      'Turn a dataset I will share (a spreadsheet, CSV, or pasted table) into a narrative analysis: key trends, anomalies, the "so what", and concrete recommendations.',
-  },
-  {
-    id: 'workflow',
-    label: 'Automate a workflow',
-    description: 'Trigger an agent when a new email arrives',
-    icon: Lightning,
-    prompt:
-      'Create an agent workflow that runs automatically when a new email arrives: read the message, decide what to do, and take action or draft a reply. Ask me which inbox to watch and what it should handle.',
-  },
-  {
-    id: 'app',
-    label: 'Build a quick tool',
-    description: 'A small interactive app, calculator, or dashboard',
-    icon: AppWindow,
-    prompt:
-      'Build a small interactive tool I can use right here — a calculator, dashboard, or explorer. Ask me what it should do, then create it.',
+      '【月次経理チェック】\n対象月：今月\n\n対象月の取引、証憑、支払い状況を確認し、概要、要対応事項、確認待ち、翌月への申し送りを整理してください。重要度と次の行動が分かる完成したMarkdown文書として回答し、外部データは変更しないでください。',
   },
 ]
 
-// One row, shared by every suggestion so the list reads as one kind of offer.
 function SuggestionRow({
   icon,
   label,
   description,
   onClick,
+  disabled = false,
 }: {
   icon: React.ReactNode
   label: string
   description: string
   onClick: () => void
+  disabled?: boolean
 }) {
   return (
-    <li>
-      <button
-        type="button"
-        onClick={onClick}
-        className="press group flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-kumo-tint"
-      >
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="press group flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-kumo-tint"
+    >
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-kumo-fill text-kumo-subtle transition-colors group-hover:text-kumo-default">
           {icon}
         </span>
@@ -94,47 +65,56 @@ function SuggestionRow({
             {description}
           </span>
         </span>
-      </button>
-    </li>
+    </button>
   )
-}
-
-// How many of the suggestions above to show at once. The list is longer than the page should be:
-// four rows is inspiration, seven is a menu to read. Which three appear is chosen per visit, so the
-// ones below the fold still get seen -- and so Home doesn't look like it only does one thing.
-const VISIBLE_SUGGESTIONS = 3
-
-function pickSuggestions(): TaskSuggestion[] {
-  let shuffled = [...SUGGESTIONS]
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    let j = Math.floor(Math.random() * (i + 1))
-    ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
-  }
-  return shuffled.slice(0, VISIBLE_SUGGESTIONS)
 }
 
 export default function HomeTaskSuggestions({
   onPick,
+  templates = [],
+  onDeleteTemplate,
 }: {
   onPick: (prompt: string) => void
+  templates?: PromptTemplate[]
+  onDeleteTemplate?: (id: string) => void
 }) {
-  // Chosen once per mount: re-rolling on every render would shuffle the list under the pointer.
-  const visible = useMemo(pickSuggestions, [])
-
   return (
-    <section aria-label="Example tasks" className="flex flex-col gap-1">
+    <section aria-label="タスクの例" className="flex flex-col gap-1">
       <h3 className="px-1 pb-1 text-[12px] font-medium uppercase tracking-[0.06em] text-kumo-inactive">
-        Get started
+        AIに相談する例
       </h3>
       <ul className="flex flex-col gap-0.5">
-        {visible.map((suggestion) => (
-          <SuggestionRow
-            key={suggestion.id}
-            icon={<suggestion.icon size={16} />}
-            label={suggestion.label}
-            description={suggestion.description}
-            onClick={() => onPick(suggestion.prompt)}
-          />
+        {templates.map((template) => (
+          <li key={template.id} className="group flex items-center gap-1">
+            <div className="min-w-0 flex-1">
+              <SuggestionRow
+                icon={<FileText size={16} />}
+                label={template.title}
+                description="保存したテンプレート"
+                onClick={() => onPick(template.prompt)}
+              />
+            </div>
+            {onDeleteTemplate && (
+              <button
+                type="button"
+                onClick={() => onDeleteTemplate(template.id)}
+                className="mr-1 rounded-lg p-2 text-kumo-inactive opacity-0 transition-opacity hover:bg-kumo-tint hover:text-kumo-danger group-hover:opacity-100 focus-visible:opacity-100"
+                aria-label={`${template.title}を削除`}
+              >
+                <Trash size={14} />
+              </button>
+            )}
+          </li>
+        ))}
+        {BUILT_IN_TEMPLATES.map((suggestion) => (
+          <li key={suggestion.id}>
+            <SuggestionRow
+              icon={<suggestion.icon size={16} />}
+              label={suggestion.label}
+              description={suggestion.description}
+              onClick={() => onPick(suggestion.prompt)}
+            />
+          </li>
         ))}
       </ul>
     </section>

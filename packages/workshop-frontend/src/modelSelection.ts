@@ -1,6 +1,10 @@
 import type { AiChatAuthorInfo } from "@gadgets/workshop-shared/api";
 
 const LAST_SELECTED_MODEL_KEY = "lastSelectedModel";
+const REASONING_EFFORT_KEY_PREFIX = "lastSelectedReasoningEffort:";
+const REASONING_EFFORT_SEPARATOR = "::effort=";
+
+export const DEFAULT_REASONING_EFFORT = "default";
 
 // Sentinel used for UI values and localStorage so an explicit null choice can persist.
 export const NO_AGENT_OPTION_VALUE = "__gadgets_no_agent__";
@@ -27,6 +31,23 @@ export function persistSelectedModel(modelId: string | null): void {
     LAST_SELECTED_MODEL_KEY,
     modelId ?? NO_AGENT_OPTION_VALUE,
   );
+}
+
+export function getStoredReasoningEffort(model: AiChatAuthorInfo | undefined): string {
+  if (!model?.reasoningEfforts?.length) return DEFAULT_REASONING_EFFORT;
+  const stored = localStorage.getItem(`${REASONING_EFFORT_KEY_PREFIX}${model.id}`);
+  return stored && model.reasoningEfforts.includes(stored)
+    ? stored
+    : DEFAULT_REASONING_EFFORT;
+}
+
+export function persistReasoningEffort(modelId: string, effort: string): void {
+  localStorage.setItem(`${REASONING_EFFORT_KEY_PREFIX}${modelId}`, effort);
+}
+
+export function withReasoningEffort(modelId: string | null, effort: string): string | null {
+  if (!modelId || effort === DEFAULT_REASONING_EFFORT) return modelId;
+  return `${modelId}${REASONING_EFFORT_SEPARATOR}${effort}`;
 }
 
 export function toModelSelectValue(modelId: string | null): string {

@@ -25,6 +25,7 @@ type BlueprintItem = {
   pinned: boolean
   inLibrary: boolean
   isOwn: boolean
+  isFeatured: boolean
 }
 
 // Chrome shared by the page's secondary actions. `w-full` + `justify-center` are what let a pair of
@@ -139,17 +140,28 @@ export default function BlueprintList() {
     const gen = ++loadGenRef.current
     setLoading(true)
     setLoadError(false)
-    Promise.all([authenticatedApi.listOwnBlueprints(), authenticatedApi.listLibraryBlueprints()])
-      .then(([own, library]) => {
+    Promise.all([
+      authenticatedApi.listOwnBlueprints(),
+      authenticatedApi.listLibraryBlueprints(),
+      authenticatedApi.listFeaturedBlueprints(),
+    ])
+      .then(([own, library, featured]) => {
         if (gen !== loadGenRef.current) return
         const map = new Map<string, BlueprintItem>()
         const ensure = (id: string): BlueprintItem => {
           let it = map.get(id)
           if (!it) {
-            it = { id, title: 'Untitled blueprint', description: '', recency: 0, pinned: false, inLibrary: false, isOwn: false }
+            it = { id, title: 'Untitled blueprint', description: '', recency: 0, pinned: false, inLibrary: false, isOwn: false, isFeatured: false }
             map.set(id, it)
           }
           return it
+        }
+        for (const b of featured) {
+          const it = ensure(b.id)
+          it.title = b.metadata.title || it.title
+          it.description = b.metadata.description || it.description
+          it.recency = Math.max(it.recency, b.metadata.lastUpdated.getTime())
+          it.isFeatured = true
         }
         for (const b of library) {
           const it = ensure(b.id)
@@ -223,7 +235,7 @@ export default function BlueprintList() {
       setItems((prev) =>
         prev
           .map((b) => (b.id === item.id ? { ...b, inLibrary: false } : b))
-          .filter((b) => b.inLibrary || b.isOwn),
+          .filter((b) => b.inLibrary || b.isOwn || b.isFeatured),
       )
       toasts.add({ title: 'Removed from library', variant: 'success' })
     } catch (err) {

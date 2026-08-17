@@ -43,8 +43,16 @@ let paletteCache: { data: PaletteData; fetchedAt: number } | null = null
 function mergeBlueprints(
   own: { id: string; title: string; lastUpdated: Date }[],
   library: { id: string; metadata: { title: string }; addedAt: Date }[],
+  featured: { id: string; metadata: { title: string; lastUpdated: Date } }[],
 ): BlueprintEntry[] {
   const map = new Map<string, BlueprintEntry>()
+  for (const b of featured) {
+    map.set(b.id, {
+      id: b.id,
+      title: b.metadata.title || 'Untitled blueprint',
+      recency: b.metadata.lastUpdated.getTime(),
+    })
+  }
   for (const b of library) {
     map.set(b.id, {
       id: b.id,
@@ -182,12 +190,13 @@ export default function CommandPalette({
         authenticatedApi.listGadgets(),
         authenticatedApi.listOwnBlueprints(),
         authenticatedApi.listLibraryBlueprints(),
+        authenticatedApi.listFeaturedBlueprints(),
         authenticatedApi.listOutputFormats(),
       ])
-        .then(([gadgetList, own, library, formatList]) => {
+        .then(([gadgetList, own, library, featured, formatList]) => {
           const data: PaletteData = {
             gadgets: gadgetList,
-            blueprints: mergeBlueprints(own, library),
+            blueprints: mergeBlueprints(own, library, featured),
             formats: formatList,
           }
           paletteCache = { data, fetchedAt: Date.now() }
@@ -243,15 +252,15 @@ export default function CommandPalette({
       ...formatCommands,
       {
         id: 'nav-workspaces',
-        label: 'Workspaces',
+        label: 'ワークスペース',
         icon: <SquaresFour size={15} />,
         run: () => navigate({ to: '/workspaces' }),
       },
       {
         id: 'nav-blueprints',
-        label: 'Blueprints',
+        label: 'テンプレート',
         icon: <Blueprint size={15} />,
-        run: () => navigate({ to: '/explore' }),
+        run: () => navigate({ to: '/blueprints' }),
       },
     ]
 
@@ -259,7 +268,7 @@ export default function CommandPalette({
       .toSorted((a, b) => b.lastActive.getTime() - a.lastActive.getTime())
       .map((g) => ({
         id: `ws-${g.id}`,
-        label: g.title || 'Untitled workspace',
+        label: g.title || '無題のワークスペース',
         hint: 'Workspace',
         icon: <SquaresFour size={15} className="text-kumo-inactive" />,
         run: () => navigate({ to: '/workspace/$id', params: { id: g.id } }),
@@ -291,12 +300,12 @@ export default function CommandPalette({
     const built: Group[] = searching
       ? [
           { heading: 'Actions', items: refine(nav, nav.length) },
-          { heading: 'Workspaces', items: refine(wsBase, 8) },
-          { heading: 'Blueprints', items: refine(bpBase, 8) },
+          { heading: 'ワークスペース', items: refine(wsBase, 8) },
+          { heading: 'テンプレート', items: refine(bpBase, 8) },
         ]
       : [
           { heading: 'Actions', items: refine(nav, nav.length) },
-          { heading: 'Recent workspaces', items: refine(wsBase, 4) },
+          { heading: '最近のワークスペース', items: refine(wsBase, 4) },
         ]
 
     const groups = built.filter((g) => g.items.length > 0)
@@ -356,7 +365,7 @@ export default function CommandPalette({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Search workspaces and actions…"
+            placeholder="ワークスペースや操作を検索…"
             className="h-12 w-full bg-transparent text-[14px] leading-5 tracking-[-0.25px] text-kumo-default placeholder:text-kumo-inactive focus:outline-none"
           />
           <kbd className="shrink-0 rounded border border-kumo-line px-1.5 py-0.5 font-sans text-[10px] leading-none text-kumo-inactive">

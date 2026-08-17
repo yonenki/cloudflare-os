@@ -50,6 +50,8 @@ import {
   Question,
   ArrowUpRight,
   Blueprint,
+  BookmarkSimple,
+  FloppyDisk,
 } from "@phosphor-icons/react";
 import { RpcStub, RpcTarget } from "capnweb";
 import ReactMarkdown, { type Components } from "react-markdown";
@@ -57,8 +59,12 @@ import remarkGfm from "remark-gfm";
 import * as Y from "yjs";
 import styles from "./ChatInterface.module.css";
 import {
+  DEFAULT_REASONING_EFFORT,
   getStoredSelectedModel,
+  getStoredReasoningEffort,
   persistSelectedModel,
+  persistReasoningEffort,
+  withReasoningEffort,
 } from "./modelSelection";
 import {
   Overseer,
@@ -1302,7 +1308,7 @@ const AttachmentPreviewModal = memo(function AttachmentPreviewModal(
   if (!attachment) return null;
 
   const sizeLabel = formatAttachmentSize(attachment.size);
-  const title = attachment.name ?? "Attached file";
+  const title = attachment.name ?? "添付ファイル";
   const modalWidthClass = isImage
     ? "w-[min(1120px,calc(100vw-32px))]"
     : "w-[min(520px,calc(100vw-32px))]";
@@ -1405,7 +1411,7 @@ const ChatAttachmentThumbnail = memo(function ChatAttachmentThumbnail(
       ) : (
         <div className="flex h-full w-full min-w-0 items-center justify-center gap-2 p-3 text-[12px] leading-4 text-kumo-subtle">
           <FileIcon size={20} className="shrink-0 text-kumo-inactive" />
-          <span className="min-w-0 truncate">{attachment.name ?? "Attached file"}</span>
+          <span className="min-w-0 truncate">{attachment.name ?? "添付ファイル"}</span>
         </div>
       )}
     </button>
@@ -1783,6 +1789,7 @@ export const ChatInput = ({
   onStop,
   showThinkingTraces = true,
   onToggleThinkingTraces,
+  onTemplateSaved,
 }: {
   createCapsuleGatekeeper: (
     accountId: number,
@@ -1828,6 +1835,7 @@ export const ChatInput = ({
   onStop?: () => void;
   showThinkingTraces?: boolean;
   onToggleThinkingTraces?: () => void;
+  onTemplateSaved?: (template: import("@gadgets/workshop-shared/api").PromptTemplate) => void;
   /** Show the "Pre-approve actions" menu item (only when there are uncovered candidates). */
   /** Open the pre-approval dialog (owned by the parent). */
   /** Called after a gatekeeper is connected via the attach flow, so the parent can refresh the
@@ -1838,8 +1846,29 @@ export const ChatInput = ({
   const [capsules, setCapsules] = useState<InputCapsule[]>([]);
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const [isSending, setIsSending] = useState(false);
+  const [selectedReasoningEffort, setSelectedReasoningEffort] = useState(
+    DEFAULT_REASONING_EFFORT,
+  );
   const [isAttachmentDragActive, setIsAttachmentDragActive] = useState(false);
   const [selectedSlashCommand, setSelectedSlashCommand] = useState<SelectedSlashCommand | null>(null);
+  const selectedModelInfo = useMemo(
+    () => models.find((model) => model.id === selectedModel),
+    [models, selectedModel],
+  );
+  const reasoningEfforts = selectedModelInfo?.reasoningEfforts ?? [];
+  const effectiveReasoningEffort = reasoningEfforts.includes(selectedReasoningEffort)
+    ? selectedReasoningEffort
+    : DEFAULT_REASONING_EFFORT;
+  const effectiveSelectedModel = withReasoningEffort(selectedModel, effectiveReasoningEffort);
+
+  useEffect(() => {
+    setSelectedReasoningEffort(getStoredReasoningEffort(selectedModelInfo));
+  }, [selectedModelInfo]);
+
+  const handleReasoningEffortChange = useCallback((effort: string) => {
+    setSelectedReasoningEffort(effort);
+    if (selectedModelInfo) persistReasoningEffort(selectedModelInfo.id, effort);
+  }, [selectedModelInfo]);
   // The caret the slash command picker parses at. Deliberately updated only when it moves to a
   // different command token (see `syncPickerCaret`): the mirror owns the caret the user sees,
   // so ordinary caret movement doesn't have to re-render the composer.
@@ -2038,7 +2067,7 @@ export const ChatInput = ({
         mimeType,
         content,
         name,
-      }, selectedModel);
+      }, effectiveSelectedModel);
       if (!mountedRef.current || !pendingAttachmentsRef.current.some((attachment) => attachment.id === id)) {
         deleteStagedAttachment(ref);
         return;
@@ -2051,9 +2080,9 @@ export const ChatInput = ({
       setPendingAttachments((prev) => prev.map((attachment) => attachment.id === id ? {
         ...attachment,
         uploadState: "error",
-        error: err?.message || "Upload failed",
+        error: err?.message || "アップロードに失敗しました",
       } : attachment));
-      toasts.add({ title: err?.message || "Failed to upload attachment", variant: "error" });
+      toasts.add({ title: err?.message || "添付ファイルをアップロードできませんでした", variant: "error" });
     }
   };
 
@@ -2082,7 +2111,7 @@ export const ChatInput = ({
     for (const result of prepared) {
       if (result.status === "rejected") {
         console.error("Failed to process chat attachment:", result.reason);
-        toasts.add({ title: result.reason?.message || "Failed to process attachment", variant: "error" });
+        toasts.add({ title: result.reason?.message || "添付ファイルを処理できませんでした", variant: "error" });
         continue;
       }
 
@@ -2093,7 +2122,7 @@ export const ChatInput = ({
       }
       const totalPendingBytes = pendingAttachmentsRef.current.reduce((sum, attachment) => sum + attachment.blob.size, 0);
       if (totalPendingBytes + blob.size > MAX_CHAT_ATTACHMENT_TOTAL_BYTES) {
-        toasts.add({ title: `Attached files must total ${formatAttachmentSize(MAX_CHAT_ATTACHMENT_TOTAL_BYTES)} or less`, variant: "error" });
+        toasts.add({ title: `添付ファイルの合計は${formatAttachmentSize(MAX_CHAT_ATTACHMENT_TOTAL_BYTES)}以下にしてください`, variant: "error" });
         continue;
       }
       const id = crypto.randomUUID();
@@ -2144,6 +2173,25 @@ export const ChatInput = ({
     if (!hasDraggedFiles(event)) return;
     attachmentDragDepthRef.current = Math.max(0, attachmentDragDepthRef.current - 1);
     if (attachmentDragDepthRef.current === 0) setIsAttachmentDragActive(false);
+  };
+
+  const handleSavePromptTemplate = async () => {
+    const prompt = inputValue.trim();
+    if (!prompt) {
+      toasts.add({title: "先にテンプレートにする依頼を入力してください。", variant: "error"});
+      return;
+    }
+    const suggestedTitle = prompt.split(/\r?\n/, 1)[0].slice(0, 40);
+    const title = window.prompt("テンプレート名", suggestedTitle)?.trim();
+    if (!title) return;
+    try {
+      const template = await authenticatedApi.savePromptTemplate(title, prompt);
+      onTemplateSaved?.(template);
+      toasts.add({title: "テンプレートとして保存しました。", variant: "success"});
+    } catch (err) {
+      console.error("Failed to save prompt template:", err);
+      toasts.add({title: "テンプレートを保存できませんでした。", variant: "error"});
+    }
   };
 
   const handleAttachmentDrop = (event: ReactDragEvent<HTMLDivElement>) => {
@@ -2285,11 +2333,11 @@ export const ChatInput = ({
 
     if (!inputValue.trim() && !selectedSlashCommand && readyAttachments.length === 0) return;
     if (hasUploadingAttachment) {
-      toasts.add({ title: "Please wait for attachment uploads to finish", variant: "error" });
+      toasts.add({ title: "添付ファイルのアップロード完了をお待ちください", variant: "error" });
       return;
     }
     if (hasFailedAttachment) {
-      toasts.add({ title: "Remove failed attachment uploads before sending", variant: "error" });
+      toasts.add({ title: "失敗した添付ファイルを削除してから送信してください", variant: "error" });
       return;
     }
 
@@ -2434,7 +2482,7 @@ export const ChatInput = ({
           typeof message === "string" ? message : message.args,
           [...formatTokens].toSorted((a, b) => a.start - b.start).map(token => token.format));
 
-      await onSend(message, selectedModel,
+      await onSend(message, effectiveSelectedModel,
           capsuleSpecifiers?.length ? capsuleSpecifiers : undefined,
           readyAttachments.length ? readyAttachments : undefined,
           formatRefs);
@@ -2957,8 +3005,11 @@ export const ChatInput = ({
       ? "warning"
       : "log";
   const selectedModelLabel = selectedModel == null
-    ? "No agent"
+    ? "エージェントなし"
     : models.find((model) => model.id === selectedModel)?.name ?? selectedModel;
+  const reasoningEffortLabel = effectiveReasoningEffort === DEFAULT_REASONING_EFFORT
+    ? `既定${selectedModelInfo?.defaultReasoningEffort ? ` (${selectedModelInfo.defaultReasoningEffort})` : ""}`
+    : effectiveReasoningEffort;
 
   const hasReadyAttachment = pendingAttachments.some(
     (attachment) => attachment.uploadState === "ready" && attachment.ref,
@@ -3128,10 +3179,10 @@ export const ChatInput = ({
                 isBlocked
                   ? blockedReason
                   : isAgentActive
-                    ? "Waiting for agent…"
+                    ? "エージェントの応答を待っています…"
                     : newChat
-                      ? "Start a new conversation…"
-                      : "Ask a follow-up…"
+                      ? "新しい依頼を入力…"
+                      : "続けて依頼する…"
               }
               autoFocus={autoFocus}
               rows={minRows}
@@ -3235,19 +3286,19 @@ export const ChatInput = ({
             {pendingAttachments.map((attachment) => (
               <div key={attachment.id} className="relative flex h-14 w-14 items-center justify-center overflow-hidden rounded-lg border border-kumo-line/70 bg-kumo-elevated">
                 {attachment.previewUrl ? (
-                  <img src={attachment.previewUrl} alt={attachment.name ?? "Attached file"} className="h-full w-full object-cover" />
+                  <img src={attachment.previewUrl} alt={attachment.name ?? "添付ファイル"} className="h-full w-full object-cover" />
                 ) : (
                   <FileIcon size={22} className="text-kumo-inactive" />
                 )}
                 {attachment.uploadState === "uploading" && (
-                  <div className="absolute inset-0 grid place-items-center rounded-lg bg-black/35 text-[10px] text-white">Uploading</div>
+                  <div className="absolute inset-0 grid place-items-center rounded-lg bg-black/35 text-[10px] text-white">送信中</div>
                 )}
                 {attachment.uploadState === "error" && (
-                  <div className="absolute inset-0 grid place-items-center rounded-lg bg-kumo-danger/80 px-1 text-center text-[9px] leading-3 text-white">Failed</div>
+                  <div className="absolute inset-0 grid place-items-center rounded-lg bg-kumo-danger/80 px-1 text-center text-[9px] leading-3 text-white">失敗</div>
                 )}
                 <button
                   type="button"
-                  aria-label="Remove attachment"
+                  aria-label="添付ファイルを削除"
                   onClick={() => removeAttachment(attachment.id)}
                   className="absolute right-0.5 top-0.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
                 >
@@ -3267,7 +3318,7 @@ export const ChatInput = ({
                   <button
                     type="button"
                     className="group flex h-8 w-8 flex-shrink-0 cursor-pointer items-center justify-center rounded-lg text-kumo-inactive transition-[background-color,color,transform] duration-150 ease-out hover:bg-kumo-tint hover:text-kumo-subtle focus-visible:bg-kumo-tint focus-visible:text-kumo-subtle focus-visible:outline-none active:scale-[0.96] data-[popup-open]:bg-kumo-tint data-[popup-open]:text-kumo-subtle"
-                    aria-label="Open chat options"
+                    aria-label="チャットのオプションを開く"
                   >
                     <Plus size={18} />
                   </button>
@@ -3288,7 +3339,7 @@ export const ChatInput = ({
                       <Brain size={14} />
                     </span>
                     <span className="flex-1">
-                      {showThinkingTraces ? "Hide thinking" : "Show thinking"}
+                      {showThinkingTraces ? "思考過程を隠す" : "思考過程を表示"}
                     </span>
                   </DropdownMenu.Item>
                 )}
@@ -3299,7 +3350,17 @@ export const ChatInput = ({
                   <span className="mr-2 inline-flex h-4 w-4 items-center justify-center text-kumo-inactive">
                     <FileIcon size={14} />
                   </span>
-                  <span className="flex-1">Upload file</span>
+                  <span className="flex-1">ファイルを添付</span>
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onClick={() => { void handleSavePromptTemplate(); }}
+                  disabled={!inputValue.trim()}
+                  className="!h-auto rounded-xl !px-2 !py-1.5 text-[12px] leading-4 font-normal tracking-[-0.15px] text-kumo-subtle transition-colors data-highlighted:bg-kumo-tint/70 data-highlighted:text-kumo-default disabled:opacity-40"
+                >
+                  <span className="mr-2 inline-flex h-4 w-4 items-center justify-center text-kumo-inactive">
+                    <BookmarkSimple size={14} />
+                  </span>
+                  <span className="flex-1">現在の依頼をテンプレート保存</span>
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu>
@@ -3309,7 +3370,7 @@ export const ChatInput = ({
               className="inline-flex h-8 flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] leading-none tracking-[-0.25px] text-kumo-inactive transition-[background-color,color,transform] duration-150 ease-out hover:bg-kumo-tint hover:text-kumo-subtle focus-visible:bg-kumo-tint focus-visible:text-kumo-subtle focus-visible:outline-none active:scale-[0.97]"
             >
               <Plug size={15} className="flex-shrink-0" />
-              <span className={`leading-none ${styles.attachLabelText}`}>{attachLabel ?? "Add resource"}</span>
+              <span className={`leading-none ${styles.attachLabelText}`}>{attachLabel ?? "リソースを追加"}</span>
             </button>
           </div>
 
@@ -3321,7 +3382,7 @@ export const ChatInput = ({
                     <button
                       type="button"
                       className="group inline-flex h-8 min-w-0 max-w-[180px] cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] leading-5 tracking-[-0.25px] text-kumo-subtle transition-[background-color,color,transform] duration-150 ease-out hover:bg-kumo-tint hover:text-kumo-default focus-visible:bg-kumo-tint focus-visible:text-kumo-default focus-visible:outline-none active:scale-[0.97] data-[popup-open]:bg-kumo-tint data-[popup-open]:text-kumo-default"
-                      aria-label="Select model"
+                      aria-label="モデルを選択"
                     >
                       <span className="min-w-0 truncate">{selectedModelLabel}</span>
                       <CaretDown
@@ -3353,19 +3414,60 @@ export const ChatInput = ({
                     onClick={() => onModelChange(null)}
                     className="!h-auto rounded-xl !px-2 !py-1.5 text-[12px] leading-4 font-normal tracking-[-0.15px] text-kumo-subtle transition-colors data-highlighted:bg-kumo-tint/70 data-highlighted:text-kumo-default"
                   >
-                    <span className="min-w-0 flex-1 truncate">No agent</span>
+                    <span className="min-w-0 flex-1 truncate">エージェントなし</span>
                     {selectedModel == null && (
                       <Check size={12} weight="bold" className="ml-3 flex-shrink-0 text-kumo-inactive" />
                     )}
                   </DropdownMenu.Item>
                 </DropdownMenu.Content>
               </DropdownMenu>
+              {reasoningEfforts.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenu.Trigger
+                    render={
+                      <button
+                        type="button"
+                        className="group inline-flex h-8 min-w-0 max-w-[145px] cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] leading-5 tracking-[-0.25px] text-kumo-subtle transition-[background-color,color,transform] duration-150 ease-out hover:bg-kumo-tint hover:text-kumo-default focus-visible:bg-kumo-tint focus-visible:text-kumo-default focus-visible:outline-none active:scale-[0.97] data-[popup-open]:bg-kumo-tint data-[popup-open]:text-kumo-default"
+                        aria-label="思考の深さを選択"
+                      >
+                        <Brain size={14} className="flex-shrink-0" />
+                        <span className="min-w-0 truncate">思考: {reasoningEffortLabel}</span>
+                        <CaretDown
+                          size={12}
+                          weight="bold"
+                          className="flex-shrink-0 text-kumo-inactive transition-transform duration-150 ease-out group-data-[popup-open]:rotate-180"
+                        />
+                      </button>
+                    }
+                  />
+                  <DropdownMenu.Content className="themed-floating-shadow-lg !z-[1100] !min-w-[180px] rounded-2xl border border-kumo-line/70 bg-kumo-base p-1">
+                    {[DEFAULT_REASONING_EFFORT, ...reasoningEfforts].map((effort) => {
+                      const active = effectiveReasoningEffort === effort;
+                      const label = effort === DEFAULT_REASONING_EFFORT
+                        ? `モデル既定${selectedModelInfo?.defaultReasoningEffort ? ` (${selectedModelInfo.defaultReasoningEffort})` : ""}`
+                        : effort;
+                      return (
+                        <DropdownMenu.Item
+                          key={effort}
+                          onClick={() => handleReasoningEffortChange(effort)}
+                          className="!h-auto rounded-xl !px-2 !py-1.5 text-[12px] leading-4 font-normal tracking-[-0.15px] text-kumo-subtle transition-colors data-highlighted:bg-kumo-tint/70 data-highlighted:text-kumo-default"
+                        >
+                          <span className="min-w-0 flex-1 truncate">{label}</span>
+                          {active && (
+                            <Check size={12} weight="bold" className="ml-3 flex-shrink-0 text-kumo-inactive" />
+                          )}
+                        </DropdownMenu.Item>
+                      );
+                    })}
+                  </DropdownMenu.Content>
+                </DropdownMenu>
+              )}
               {isAgentActive && onStop ? (
                 <WorkshopIconButton
                   onClick={onStop}
                   tone="primary"
                   className="!h-8 !w-8"
-                  aria-label="Stop agent"
+                  aria-label="エージェントを停止"
                 >
                   <svg
                     width="14"
@@ -3382,7 +3484,7 @@ export const ChatInput = ({
                   disabled={!canSend}
                   tone="primary"
                   className="!h-8 !w-8 disabled:cursor-not-allowed disabled:opacity-30"
-                  aria-label="Send message"
+                  aria-label="送信"
                 >
                   {/* Arrow-up icon */}
                   <svg
@@ -4240,7 +4342,7 @@ function ChatInterface({
 }: ChatInterfaceProps) {
   // Persistent cache that survives reconnects
   const toasts = useKumoToastManager();
-  const { currentUser } = useAuthenticatedApi();
+  const { currentUser, authenticatedApi } = useAuthenticatedApi();
   const getOverseer = useCallback(() => overseer, [overseer]);
   const cacheRef = useRef<ChatCache>({
     chats: new Map(),
@@ -5835,7 +5937,13 @@ function ChatInterface({
     }
 
     try {
-      await overseer.retryAgent(selectedChatId, selectedModel);
+      const modelInfo = availableModels.find((model) => model.id === selectedModel);
+      const retryModel = withReasoningEffort(
+        selectedModel,
+        getStoredReasoningEffort(modelInfo),
+      );
+      if (!retryModel) return;
+      await overseer.retryAgent(selectedChatId, retryModel);
     } catch (err) {
       console.error("Failed to retry agent:", err);
       toasts.add({ title: "Failed to retry agent", variant: "error" });
@@ -5849,6 +5957,22 @@ function ChatInterface({
       variant: ok ? "success" : "error",
     });
   }, [toasts]);
+
+  const handleSaveArtifact = useCallback(async (message: string) => {
+    const firstLine = message.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
+    const heading = firstLine.replace(/^#{1,6}\s*/, "").replace(/^【(.+)】$/, "$1");
+    const fallback = currentChatMetadata?.title && currentChatMetadata.title !== "New Chat"
+      ? currentChatMetadata.title
+      : `保存した文書 ${new Date().toLocaleDateString("ja-JP")}`;
+    const title = (heading.length > 0 && heading.length <= 80 ? heading : fallback).slice(0, 160);
+    try {
+      await authenticatedApi.saveArtifact(title, message);
+      toasts.add({title: "成果物に保存しました。", variant: "success"});
+    } catch (err) {
+      console.error("Failed to save artifact:", err);
+      toasts.add({title: "成果物を保存できませんでした。", variant: "error"});
+    }
+  }, [authenticatedApi, currentChatMetadata?.title, toasts]);
 
   const lastDurablePendingChange = useMemo(
     () => {
@@ -7139,16 +7263,28 @@ function ChatInterface({
                                     : "opacity-0 group-hover/agentMessage:opacity-100 group-focus-within/agentMessage:opacity-100"
                                 }`}>
                                   {hasMessageText && (
-                                    <Tooltip content="Copy message" asChild>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleCopyMessage(msg.message)}
-                                        className="flex cursor-pointer items-center rounded-md p-1 text-kumo-inactive transition-[color,transform] duration-150 ease-out hover:text-kumo-default focus-visible:text-kumo-default focus-visible:outline-none active:scale-[0.96]"
-                                        aria-label="Copy message"
-                                      >
-                                        <Copy size={15} />
-                                      </button>
-                                    </Tooltip>
+                                    <>
+                                      <Tooltip content="成果物として保存" asChild>
+                                        <button
+                                          type="button"
+                                          onClick={() => { void handleSaveArtifact(msg.message); }}
+                                          className="flex cursor-pointer items-center rounded-md p-1 text-kumo-inactive transition-[color,transform] duration-150 ease-out hover:text-kumo-default focus-visible:text-kumo-default focus-visible:outline-none active:scale-[0.96]"
+                                          aria-label="成果物として保存"
+                                        >
+                                          <FloppyDisk size={15} />
+                                        </button>
+                                      </Tooltip>
+                                      <Tooltip content="メッセージをコピー" asChild>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleCopyMessage(msg.message)}
+                                          className="flex cursor-pointer items-center rounded-md p-1 text-kumo-inactive transition-[color,transform] duration-150 ease-out hover:text-kumo-default focus-visible:text-kumo-default focus-visible:outline-none active:scale-[0.96]"
+                                          aria-label="メッセージをコピー"
+                                        >
+                                          <Copy size={15} />
+                                        </button>
+                                      </Tooltip>
+                                    </>
                                   )}
                                   {pendingChange && (() => {
                                     const label = getDiscardLabel(

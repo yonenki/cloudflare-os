@@ -7,10 +7,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const testState = vi.hoisted(() => {
   const listModels = vi.fn<() => Promise<never[]>>(async () => []);
+  const listPromptTemplates = vi.fn<() => Promise<never[]>>(async () => []);
+  const runBoardRemunerationWorkflow = vi.fn(async () => ({
+    stage: "up-to-date" as const,
+    title: "役員報酬は処理済みです",
+    summary: "未完了はありません。",
+    nextAction: "次回確認します。",
+    updatedAt: "2026-08-15T00:00:00.000Z",
+    statements: [],
+    freeePayrollUrl: "https://p.secure.freee.co.jp/",
+    freeeAccountingUrl: "https://secure.freee.co.jp/",
+  }));
   const newGadget = vi.fn<() => never>();
   return {
     addToast: vi.fn<(toast: unknown) => void>(),
-    authenticatedApi: { listModels, newGadget },
+    authenticatedApi: { listModels, listPromptTemplates, newGadget, runBoardRemunerationWorkflow },
     listModels,
     navigate: vi.fn<(options: unknown) => void>(),
     newGadget,

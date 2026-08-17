@@ -1,5 +1,5 @@
 import { RpcStub } from "capnweb";
-import { GadgetMetadataWithTimestamps, AiChatAuthorInfo, AiModelConfig, SUGGESTED_MODELS, CollaboratorRole, ConnectedAccountsSubscriber, ConnectedAccountsFilter, GatekeeperVendorFilter, GadgetMetadata, BlueprintMetadata, BlueprintLibrarySummary, BlueprintSource, BlueprintUserSummary, BLUEPRINT_SCREENSHOT_R2_PREFIX, GatekeeperVendorInfo, BlueprintOutput, OutputSummary, WorkpieceId, ListOutputsResult } from '@gadgets/workshop-shared/api';
+import { GadgetMetadataWithTimestamps, AiChatAuthorInfo, AiModelConfig, SUGGESTED_MODELS, CollaboratorRole, ConnectedAccountsSubscriber, ConnectedAccountsFilter, GatekeeperVendorFilter, GadgetMetadata, BlueprintMetadata, BlueprintLibrarySummary, BlueprintSource, BlueprintUserSummary, BLUEPRINT_SCREENSHOT_R2_PREFIX, GatekeeperVendorInfo, BlueprintOutput, OutputSummary, WorkpieceId, ListOutputsResult, SavedArtifact, PromptTemplate, BoardRemunerationWorkflowAction, BoardRemunerationWorkflowView } from '@gadgets/workshop-shared/api';
 import { Gatekeeper, GatekeeperUser, GatekeeperUserVerifier, GatekeeperVendor, AccountDescription, VendorDescription, GatekeeperConnectCallback, SupportedResource, ResourceConfiguratorFrame, AppUiContext, GatekeeperUiFrame } from "@gadgets/workshop-shared/gatekeeper";
 import { shouldAutoProvisionAccount, ambientGatekeeperMode } from "./provisioning-policy.js";
 import { CloudflareGatekeeperUser } from "@gadgets/workshop-shared/cloudflare-gatekeeper";
@@ -61,6 +61,55 @@ function areCredentialsValid(record: ConnectedAccountRecord): boolean {
 // Vendor id of the Cloudflare gatekeeper (the suffix of GATEKEEPER_CLOUDFLARE, lowercased). The AI
 // Gateway billing flow is Cloudflare-specific, so several places key off this literal.
 export const CLOUDFLARE_VENDOR_ID = "cloudflare";
+
+const CODEX_SUBSCRIPTION_MODEL_ID = "codex-subscription";
+const CODEX_REASONING_SEPARATOR = "::effort=";
+const CODEX_SUBSCRIPTION_MODELS = [
+  { id: CODEX_SUBSCRIPTION_MODEL_ID, model: CODEX_SUBSCRIPTION_MODEL_ID, name: "Codex：自動（サブスクリプション）" },
+  { id: `${CODEX_SUBSCRIPTION_MODEL_ID}:gpt-5.6-sol`, model: "gpt-5.6-sol", name: "Codex：GPT-5.6 Sol", reasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"], defaultReasoningEffort: "low" },
+  { id: `${CODEX_SUBSCRIPTION_MODEL_ID}:gpt-5.6-terra`, model: "gpt-5.6-terra", name: "Codex：GPT-5.6 Terra", reasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"], defaultReasoningEffort: "medium" },
+  { id: `${CODEX_SUBSCRIPTION_MODEL_ID}:gpt-5.6-luna`, model: "gpt-5.6-luna", name: "Codex：GPT-5.6 Luna", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"], defaultReasoningEffort: "medium" },
+  { id: `${CODEX_SUBSCRIPTION_MODEL_ID}:gpt-5.5`, model: "gpt-5.5", name: "Codex：GPT-5.5", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium" },
+  { id: `${CODEX_SUBSCRIPTION_MODEL_ID}:gpt-5.4`, model: "gpt-5.4", name: "Codex：GPT-5.4", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium" },
+  { id: `${CODEX_SUBSCRIPTION_MODEL_ID}:gpt-5.4-mini`, model: "gpt-5.4-mini", name: "Codex：GPT-5.4 Mini", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium" },
+  { id: `${CODEX_SUBSCRIPTION_MODEL_ID}:gpt-5.3-codex-spark`, model: "gpt-5.3-codex-spark", name: "Codex：GPT-5.3 Codex Spark", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "high" },
+] as const;
+
+function getCodexSubscriptionModel(env: Cloudflare.Env, id: string): UserAiModelRecord | undefined {
+  if (!env.CODEX_BRIDGE_URL || !env.LOOOOOOOM_MCP_TOKEN) return undefined;
+  const separatorIndex = id.lastIndexOf(CODEX_REASONING_SEPARATOR);
+  const baseId = separatorIndex === -1 ? id : id.slice(0, separatorIndex);
+  const reasoningEffort = separatorIndex === -1
+    ? undefined
+    : id.slice(separatorIndex + CODEX_REASONING_SEPARATOR.length);
+  const selected = CODEX_SUBSCRIPTION_MODELS.find((entry) => entry.id === baseId);
+  if (!selected) return undefined;
+  const supportedEfforts = "reasoningEfforts" in selected ? selected.reasoningEfforts : undefined;
+  if (reasoningEffort && (!supportedEfforts || !supportedEfforts.includes(reasoningEffort as never))) {
+    return undefined;
+  }
+  return {
+    profile: {
+      type: "agent",
+      id: selected.id,
+      name: selected.name,
+      ...(supportedEfforts ? {
+        reasoningEfforts: [...supportedEfforts],
+        defaultReasoningEffort: "defaultReasoningEffort" in selected
+          ? selected.defaultReasoningEffort
+          : undefined,
+      } : {}),
+    },
+    config: {
+      provider: "openai",
+      model: reasoningEffort
+        ? `${selected.model}${CODEX_REASONING_SEPARATOR}${reasoningEffort}`
+        : selected.model,
+      apiToken: env.LOOOOOOOM_MCP_TOKEN,
+      apiUrl: env.CODEX_BRIDGE_URL.replace(/\/$/, ""),
+    },
+  };
+}
 
 export type UserAiModelRecord = {
   profile: AiChatAuthorInfo;
@@ -178,6 +227,12 @@ function makeUserStorage(storage: DurableObjectStorage) {
         nonUniqueIndexes: {
           byWorkspace(record: OutputRecord) { return record.workspaceId; },
         },
+      }),
+      savedArtifacts: collection<SavedArtifact>()({
+        primaryKey: "id",
+      }),
+      promptTemplates: collection<PromptTemplate>()({
+        primaryKey: "id",
       }),
     },
     singletons: {
@@ -505,6 +560,11 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
   async listModels(): Promise<AiChatAuthorInfo[]> {
     let result: AiChatAuthorInfo[] = [];
 
+    for (const entry of CODEX_SUBSCRIPTION_MODELS) {
+      const codex = getCodexSubscriptionModel(this.env, entry.id);
+      if (codex) result.push(codex.profile);
+    }
+
     // When AI Gateway mode is active, include all suggested models for enabled providers.
     let gwConfig = getAiGatewayConfig(this.env);
     let gwModelIds = new Set<string>();
@@ -535,6 +595,9 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
   }
 
   async deleteModel(id: string): Promise<void> {
+    if (getCodexSubscriptionModel(this.env, id)) {
+      throw new Error("Codex subscription is configured by this deployment.");
+    }
     // In AI Gateway mode, don't allow deleting built-in suggested models.
     let gwConfig = getAiGatewayConfig(this.env);
     if (gwConfig) {
@@ -554,6 +617,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
 
   async getQuickModel(): Promise<null | string> {
     let result = this.storage.quickModel.get();
+    if (result && getCodexSubscriptionModel(this.env, result)) return result;
     if (result && this.storage.aiModels.get(result)) {
       return result;
     } else {
@@ -569,7 +633,8 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     if (id !== null) {
       // Validate that the model exists in the user's configured models or as a gateway model.
       let gwConfig = getAiGatewayConfig(this.env);
-      let exists = !!this.storage.aiModels.get(id) || !!gwConfig?.resolveModel(id);
+      let exists = !!this.storage.aiModels.get(id) || !!gwConfig?.resolveModel(id)
+        || !!getCodexSubscriptionModel(this.env, id);
       if (!exists) {
         throw new Error(`No such model: ${id}`);
       }
@@ -670,8 +735,9 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
       profile: this.storage.profile.get()
     };
     if (modelId) {
+      result.aiModel = getCodexSubscriptionModel(this.env, modelId);
       // In AI Gateway mode, resolve gateway models first.
-      if (gwConfig) {
+      if (!result.aiModel && gwConfig) {
         result.aiModel = gwConfig.resolveModel(modelId);
       }
       if (!result.aiModel) {
@@ -687,10 +753,16 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     } else {
       let quickModelId = this.storage.quickModel.get();
       if (quickModelId) {
-        let quickModel = this.storage.aiModels.get(quickModelId);
+        let quickModel = getCodexSubscriptionModel(this.env, quickModelId)
+          ?? this.storage.aiModels.get(quickModelId);
         if (quickModel) {
           result.quickModel = quickModel.config;
         }
+      } else {
+        result.quickModel = getCodexSubscriptionModel(
+          this.env,
+          `${CODEX_SUBSCRIPTION_MODEL_ID}:gpt-5.6-luna`,
+        )?.config;
       }
     }
     return result;
@@ -780,6 +852,75 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
   async listOutputs(): Promise<ListOutputsResult> {
     let catchingUp = await this.#backfillOutputs();
     return {outputs: this.#readOutputs(), catchingUp};
+  }
+
+  listSavedArtifacts(): SavedArtifact[] {
+    return [...this.storage.savedArtifacts.list()]
+      .toSorted((a, b) => b.updatedAt.valueOf() - a.updatedAt.valueOf());
+  }
+
+  saveArtifact(title: string, content: string): SavedArtifact {
+    title = title.trim();
+    content = content.trim();
+    if (!title || title.length > 160) throw new Error("成果物の名前は1〜160文字で指定してください。");
+    if (!content || content.length > 500_000) throw new Error("成果物は500,000文字以内で指定してください。");
+    const now = new Date();
+    const artifact: SavedArtifact = {
+      id: crypto.randomUUID(),
+      title,
+      content,
+      format: "markdown",
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.storage.savedArtifacts.put(artifact);
+    return artifact;
+  }
+
+  renameArtifact(id: string, title: string): void {
+    title = title.trim();
+    if (!title || title.length > 160) throw new Error("成果物の名前は1〜160文字で指定してください。");
+    const artifact = this.storage.savedArtifacts.get(id);
+    if (!artifact) throw new Error("成果物が見つかりません。");
+    this.storage.savedArtifacts.put({...artifact, title, updatedAt: new Date()});
+  }
+
+  deleteArtifact(id: string): void {
+    if (!this.storage.savedArtifacts.get(id)) throw new Error("成果物が見つかりません。");
+    this.storage.savedArtifacts.delete(id);
+  }
+
+  listPromptTemplates(): PromptTemplate[] {
+    return [...this.storage.promptTemplates.list()]
+      .toSorted((a, b) => b.createdAt.valueOf() - a.createdAt.valueOf());
+  }
+
+  savePromptTemplate(title: string, prompt: string): PromptTemplate {
+    title = title.trim();
+    prompt = prompt.trim();
+    if (!title || title.length > 100) throw new Error("テンプレート名は1〜100文字で指定してください。");
+    if (!prompt || prompt.length > 20_000) throw new Error("テンプレート本文は20,000文字以内で指定してください。");
+    const template: PromptTemplate = {
+      id: crypto.randomUUID(),
+      title,
+      prompt,
+      createdAt: new Date(),
+    };
+    this.storage.promptTemplates.put(template);
+    return template;
+  }
+
+  deletePromptTemplate(id: string): void {
+    if (!this.storage.promptTemplates.get(id)) throw new Error("テンプレートが見つかりません。");
+    this.storage.promptTemplates.delete(id);
+  }
+
+  async runBoardRemunerationWorkflow(
+    action: BoardRemunerationWorkflowAction = "refresh",
+  ): Promise<BoardRemunerationWorkflowView> {
+    const workflow = this.env.BOARD_REMUNERATION_WORKFLOW;
+    if (!workflow) throw new Error("役員報酬ワークフローが未設定です。");
+    return await workflow.run(action);
   }
 
   // Ask the user's pre-existing workspaces to populate the outputs index, once. Workspaces push as

@@ -1,7 +1,7 @@
 import { RpcStub, RpcTarget, newWorkersRpcResponse } from "capnweb";
 import { validateRpc } from "capnweb-validate";
 import type { JWTPayload } from "jose";
-import { PublicApi, AuthenticatedApi, Overseer, GadgetMetadataWithTimestamps, AiChatAuthorInfo, AiModelConfig, AiGatewayInfo, AiModelProvider, ConnectedAccountsSubscriber, ConnectedAccountsFilter, GatekeeperVendorFilter, ObserverConfigCallback, BlueprintLibrarySummary, BlueprintPublicInfo, BlueprintUserSummary, BlueprintBindingAssignment, AgentSpawnerConfig, WorkpieceId, BLUEPRINT_SCREENSHOT_PATH_PREFIX, BLUEPRINT_SCREENSHOT_R2_PREFIX, blueprintScreenshotUrl, ServerConfig, CloudflareUsageInfo, CloudflareAccountOption, LoginAttempt, GatekeeperAppInfo, AdminApi, GatekeeperVendorInfo, OutputFormatOffer, ListOutputsResult, createOpenGadgetError, getOpenGadgetErrorCode, OPEN_GADGET_ERROR_CODES } from '@gadgets/workshop-shared/api';
+import { PublicApi, AuthenticatedApi, Overseer, GadgetMetadataWithTimestamps, AiChatAuthorInfo, AiModelConfig, AiGatewayInfo, AiModelProvider, ConnectedAccountsSubscriber, ConnectedAccountsFilter, GatekeeperVendorFilter, ObserverConfigCallback, BlueprintLibrarySummary, BlueprintPublicInfo, BlueprintUserSummary, BlueprintBindingAssignment, AgentSpawnerConfig, WorkpieceId, BLUEPRINT_SCREENSHOT_PATH_PREFIX, BLUEPRINT_SCREENSHOT_R2_PREFIX, blueprintScreenshotUrl, ServerConfig, CloudflareUsageInfo, CloudflareAccountOption, LoginAttempt, GatekeeperAppInfo, AdminApi, GatekeeperVendorInfo, OutputFormatOffer, ListOutputsResult, SavedArtifact, PromptTemplate, BoardRemunerationWorkflowAction, BoardRemunerationWorkflowView, createOpenGadgetError, getOpenGadgetErrorCode, OPEN_GADGET_ERROR_CODES } from '@gadgets/workshop-shared/api';
 import type { UiFeatureFlags } from "@gadgets/workshop-shared/feature-flags";
 import { getServerConfig } from "./deployment-config.js";
 import { isPasswordAuthEnabled, getAuthGatekeeperAllowlist } from "./auth/config.js";
@@ -200,6 +200,33 @@ class AuthenticatedApiImpl extends RpcTarget implements AuthenticatedApi {
 
   getUiFeatureFlags(): Promise<UiFeatureFlags> {
     return resolveUiFeatureFlags(this.env, this.user.id.name!);
+  }
+
+  listSavedArtifacts(): Promise<SavedArtifact[]> {
+    return this.user.listSavedArtifacts();
+  }
+  saveArtifact(title: string, content: string): Promise<SavedArtifact> {
+    return this.user.saveArtifact(title, content);
+  }
+  renameArtifact(id: string, title: string): Promise<void> {
+    return this.user.renameArtifact(id, title);
+  }
+  deleteArtifact(id: string): Promise<void> {
+    return this.user.deleteArtifact(id);
+  }
+  listPromptTemplates(): Promise<PromptTemplate[]> {
+    return this.user.listPromptTemplates();
+  }
+  savePromptTemplate(title: string, prompt: string): Promise<PromptTemplate> {
+    return this.user.savePromptTemplate(title, prompt);
+  }
+  deletePromptTemplate(id: string): Promise<void> {
+    return this.user.deletePromptTemplate(id);
+  }
+  runBoardRemunerationWorkflow(
+    action: BoardRemunerationWorkflowAction = "refresh",
+  ): Promise<BoardRemunerationWorkflowView> {
+    return this.user.runBoardRemunerationWorkflow(action);
   }
 
   async #openGadgetInternal(id: string, shareKey?: string,

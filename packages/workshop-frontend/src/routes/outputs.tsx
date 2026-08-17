@@ -15,8 +15,12 @@ import {
   PencilSimple,
   Trash,
   X,
+  FileText,
+  DownloadSimple,
 } from '@phosphor-icons/react'
-import { OutputSummary } from '@gadgets/workshop-shared/api'
+import { OutputSummary, SavedArtifact } from '@gadgets/workshop-shared/api'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { useAuthenticatedApi } from '../AuthContext'
 import { useDocumentTitle } from '../useDocumentTitle'
 import ViewToggle from '../components/ViewToggle'
@@ -49,6 +53,36 @@ function formatRelativeTime(date: Date): string {
 
 function outputKey(output: OutputSummary): string {
   return `${output.workspaceId}:${output.workpieceId}`
+}
+
+function downloadArtifact(artifact: SavedArtifact) {
+  const filename = `${artifact.title.replace(/[\\/:*?"<>|]/g, '_') || '成果物'}.md`
+  const url = URL.createObjectURL(new Blob([artifact.content], {type: 'text/markdown;charset=utf-8'}))
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
+function SavedArtifactCard({artifact, onOpen}: {artifact: SavedArtifact; onOpen: () => void}) {
+  const preview = artifact.content.replace(/[#*_`>|-]/g, ' ').replace(/\s+/g, ' ').trim()
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="themed-card-hover-shadow press flex min-h-40 flex-col rounded-xl border border-kumo-line bg-kumo-base p-4 text-left transition-[border-color,box-shadow] hover:border-kumo-fill"
+    >
+      <span className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-kumo-fill text-kumo-subtle">
+        <FileText size={18} />
+      </span>
+      <span className="line-clamp-2 text-sm font-medium text-kumo-default">{artifact.title}</span>
+      <span className="mt-2 line-clamp-3 text-[12px] leading-4 text-kumo-subtle">{preview}</span>
+      <span className="mt-auto pt-3 text-[11px] text-kumo-inactive">
+        {artifact.updatedAt.toLocaleDateString('ja-JP')}
+      </span>
+    </button>
+  )
 }
 
 // Whether the user may rename or remove this output. Follows the workspace roles, not ownership: a
@@ -406,6 +440,8 @@ function OutputsPage() {
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('all')
   const [search, setSearch] = useState('')
   const [outputs, setOutputs] = useState<OutputSummary[]>([])
+  const [artifacts, setArtifacts] = useState<SavedArtifact[]>([])
+  const [openArtifact, setOpenArtifact] = useState<SavedArtifact | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [reloadToken, setReloadToken] = useState(0)
@@ -452,6 +488,46 @@ function OutputsPage() {
     })
     return () => { cancelled = true }
   }, [authenticatedApi, reloadToken])
+
+  useEffect(() => {
+    let cancelled = false
+    authenticatedApi.listSavedArtifacts()
+      .then((list) => { if (!cancelled) setArtifacts(list) })
+      .catch((err) => {
+        console.error('Failed to load saved artifacts:', err)
+        if (!cancelled) toastsRef.current.add({title: '保存した成果物を読み込めませんでした。', variant: 'error'})
+      })
+    return () => { cancelled = true }
+  }, [authenticatedApi, reloadToken])
+
+  const renameSavedArtifact = async () => {
+    if (!openArtifact) return
+    const title = window.prompt('成果物の名前', openArtifact.title)?.trim()
+    if (!title || title === openArtifact.title) return
+    try {
+      await authenticatedApi.renameArtifact(openArtifact.id, title)
+      const updated = {...openArtifact, title, updatedAt: new Date()}
+      setOpenArtifact(updated)
+      setArtifacts((list) => list.map((item) => item.id === updated.id ? updated : item))
+    } catch (err) {
+      console.error('Failed to rename saved artifact:', err)
+      toasts.add({title: '成果物の名前を変更できませんでした。', variant: 'error'})
+    }
+  }
+
+  const deleteSavedArtifact = async () => {
+    if (!openArtifact || !window.confirm(`「${openArtifact.title}」を削除しますか？`)) return
+    const id = openArtifact.id
+    try {
+      await authenticatedApi.deleteArtifact(id)
+      setArtifacts((list) => list.filter((item) => item.id !== id))
+      setOpenArtifact(null)
+      toasts.add({title: '成果物を削除しました。', variant: 'success'})
+    } catch (err) {
+      console.error('Failed to delete saved artifact:', err)
+      toasts.add({title: '成果物を削除できませんでした。', variant: 'error'})
+    }
+  }
 
   // A cheap snapshot rather than another live subscription, so refetch when the user returns to
   // the window.
@@ -576,13 +652,31 @@ function OutputsPage() {
     <div className="mx-auto flex h-full w-full max-w-5xl flex-col px-6 sm:px-10">
       <header className="flex items-end justify-between gap-4 px-3 pb-4 pt-10">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-kumo-default">Outputs</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-kumo-default">成果物</h1>
           <p className="mt-1 text-[13px] leading-[18px] tracking-[-0.25px] text-kumo-subtle">
-            Everything your workspaces have produced, in one place.
+            Codexの回答やワークスペースで作ったものをまとめて確認できます。
           </p>
         </div>
         <ViewToggle view={view} onChange={setView} />
       </header>
+
+      {artifacts.length > 0 && (
+        <section className="px-3 pb-6" aria-label="保存した成果物">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-[13px] font-medium text-kumo-default">保存した文書</h2>
+            <span className="text-[11px] text-kumo-inactive">{artifacts.length}件</span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {artifacts.map((artifact) => (
+              <SavedArtifactCard
+                key={artifact.id}
+                artifact={artifact}
+                onOpen={() => setOpenArtifact(artifact)}
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Toolbar: format chips on the left (the browsing axis), scope + search on the right (the
           refining controls). Configured categories stay visible with zero counts. */}
@@ -644,7 +738,7 @@ function OutputsPage() {
               Try again
             </button>
           </div>
-        ) : filtered.length === 0 ? (
+        ) : filtered.length === 0 && artifacts.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-3 py-20 text-center">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-kumo-fill text-kumo-subtle">
               <Stack size={18} />
@@ -662,7 +756,7 @@ function OutputsPage() {
             {/* Offer the deployment's formats here rather than sending them to the home page. */}
             {!isFiltered && <NewFormatRow label="Start with" />}
           </div>
-        ) : view === 'grid' ? (
+        ) : filtered.length === 0 ? null : view === 'grid' ? (
           <div className="grid grid-cols-2 gap-4 px-3 sm:grid-cols-3 lg:grid-cols-4">
             {filtered.map((output) => (
               <OutputCard key={outputKey(output)} output={output}
@@ -709,6 +803,38 @@ function OutputsPage() {
         onOpenChange={(open) => { if (!open) setRemoveOutput(null) }}
         onConfirm={() => { void confirmRemove() }}
       />
+
+      <Dialog.Root open={openArtifact !== null} onOpenChange={(open) => { if (!open) setOpenArtifact(null) }}>
+        <Dialog className="!z-[1000] !w-[min(860px,calc(100vw-32px))] overflow-hidden bg-kumo-base p-0" size="lg">
+          <div className="flex items-start justify-between gap-4 border-b border-kumo-line px-5 py-4">
+            <div className="min-w-0">
+              <Dialog.Title className="truncate text-[16px] font-medium text-kumo-default">
+                {openArtifact?.title}
+              </Dialog.Title>
+              <Dialog.Description className="mt-1 text-[12px] text-kumo-subtle">
+                Markdown文書
+              </Dialog.Description>
+            </div>
+            <WorkshopIconButton type="button" className="!h-7 !w-7" aria-label="閉じる" onClick={() => setOpenArtifact(null)}>
+              <X size={16} />
+            </WorkshopIconButton>
+          </div>
+          <div className="max-h-[65vh] overflow-y-auto px-6 py-5 text-[14px] leading-6 text-kumo-default">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{openArtifact?.content ?? ''}</ReactMarkdown>
+          </div>
+          <div className="flex flex-wrap justify-end gap-2 border-t border-kumo-line px-5 py-3">
+            <WorkshopButton type="button" tone="secondary" onClick={() => { void renameSavedArtifact() }}>
+              名前を変更
+            </WorkshopButton>
+            <WorkshopButton type="button" tone="secondary" onClick={() => { if (openArtifact) downloadArtifact(openArtifact) }}>
+              <DownloadSimple size={15} /> Markdownをダウンロード
+            </WorkshopButton>
+            <WorkshopButton type="button" tone="danger" onClick={() => { void deleteSavedArtifact() }}>
+              <Trash size={15} /> 削除
+            </WorkshopButton>
+          </div>
+        </Dialog>
+      </Dialog.Root>
     </div>
   )
 }

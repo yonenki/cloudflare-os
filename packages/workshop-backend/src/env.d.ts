@@ -21,7 +21,18 @@ declare global {
       CF_AI_GATEWAY_WAI_DIRECT?: string;  // "true" to route Workers AI to its plain REST endpoint
                                           // (no gateway, no cost logs) instead of a named Gateway
       // Note: outside gateway mode, Workers AI (provider "cloudflare") is BYOK like every other
-      // provider -- the account ID and API token live in the user's model config, not in env.
+                                          // provider -- the account ID and API token live in the user's model config, not in env.
+
+      // Local Codex subscription bridge. The bearer token is sourced from Infisical and the URL
+      // points at the authenticated relay exposed by the custom Gatekeeper Worker.
+      CODEX_BRIDGE_URL?: string;
+      LOOOOOOOM_MCP_TOKEN?: string;
+
+      // Deterministic company workflow service. Unlike chat, this never invokes an AI model.
+      BOARD_REMUNERATION_WORKFLOW?: Fetcher & {
+        run(action?: import("@gadgets/workshop-shared/api").BoardRemunerationWorkflowAction):
+          Promise<import("@gadgets/workshop-shared/api").BoardRemunerationWorkflowView>;
+      };
 
       // Blueprint storage bindings.
       BLUEPRINTS: KVNamespace;             // Workers KV for blueprint metadata lookup

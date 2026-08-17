@@ -413,6 +413,25 @@ export interface AuthenticatedApi extends RpcTarget {
   // TODO: Pagination, sort options.
   listOutputs(): Promise<ListOutputsResult>;
 
+  // Lightweight documents saved directly from an AI response. Unlike gadget outputs these are
+  // plain Markdown, intended for routine company work that does not need a custom application.
+  listSavedArtifacts(): Promise<SavedArtifact[]>;
+  saveArtifact(title: string, content: string): Promise<SavedArtifact>;
+  renameArtifact(id: string, title: string): Promise<void>;
+  deleteArtifact(id: string): Promise<void>;
+
+  // Reusable prompts for recurring work. Built-in templates live in the frontend; these records
+  // are the user's own additions.
+  listPromptTemplates(): Promise<PromptTemplate[]>;
+  savePromptTemplate(title: string, prompt: string): Promise<PromptTemplate>;
+  deletePromptTemplate(id: string): Promise<void>;
+
+  // Advance the company-wide board-remuneration process without involving an AI model.
+  // `confirm-bank-transfer` only records the human action inside Looooooom; it never writes freee.
+  runBoardRemunerationWorkflow(
+    action?: BoardRemunerationWorkflowAction,
+  ): Promise<BoardRemunerationWorkflowView>;
+
   // The deployment's standard output formats, in the order they should be offered -- what fills a
   // "New Document / New Slides / ..." menu. Empty when the deployment promotes none.
   //
@@ -1103,6 +1122,60 @@ export type ListOutputsResult = {
   catchingUp: boolean;
 };
 
+export type SavedArtifact = {
+  id: string;
+  title: string;
+  content: string;
+  format: "markdown";
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type BoardRemunerationWorkflowAction = "refresh" | "confirm-bank-transfer";
+
+export type BoardRemunerationWorkflowStage =
+  | "waiting-payroll-finalization"
+  | "waiting-accounting-registration"
+  | "waiting-bank-transfer"
+  | "waiting-reconciliation"
+  | "up-to-date";
+
+export type BoardRemunerationWorkflowStatement = {
+  employeeId: number;
+  employeeName: string;
+  transferAmount?: number;
+  fixed: boolean;
+};
+
+export type BoardRemunerationWorkflowView = {
+  stage: BoardRemunerationWorkflowStage;
+  title: string;
+  summary: string;
+  nextAction: string;
+  updatedAt: string;
+  payrollMonth?: string;
+  payDate?: string;
+  totalTransferAmount?: number;
+  statements: BoardRemunerationWorkflowStatement[];
+  accountingDeal?: {
+    id: number;
+    status: "settled" | "unsettled";
+    amount: number;
+    dueAmount?: number;
+    freeeUrl: string;
+  };
+  bankTransferConfirmedAt?: string;
+  freeePayrollUrl: string;
+  freeeAccountingUrl: string;
+};
+
+export type PromptTemplate = {
+  id: string;
+  title: string;
+  prompt: string;
+  createdAt: Date;
+};
+
 // One entry in the user's output index: something a workspace produced that the user can open
 // directly.
 export type OutputSummary = {
@@ -1760,6 +1833,11 @@ export type AiChatAuthorInfo = {
 
   // Display name for author, e.g. "Kenton Varda" or "GPT"
   name: string;
+
+  // Optional reasoning controls advertised by an agent model. These are UI metadata only;
+  // deployments that do not support reasoning effort can omit them.
+  reasoningEfforts?: string[];
+  defaultReasoningEffort?: string;
 
   // Note: the avatar is intentionally not included here to keep this type lightweight (it's
   // embedded in every chat message). Fetch user avatars separately via
